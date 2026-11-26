@@ -2,6 +2,7 @@ import { api } from "../api/workbench.js";
 import { errorText, field } from "../components/common/fields.js";
 import { empty, pageHeading, section } from "../components/common/panel.js";
 import { resultTable } from "../components/common/table.js";
+import { handoverPanel } from "../components/common/handover.js";
 import { submit } from "../hooks/submit.js";
 import { el } from "../utils/dom.js";
 import { cell, download, time } from "../utils/format.js";
@@ -43,11 +44,12 @@ export async function evidencePage(config, user, route) {
   signing.append(review ? signature(review) : user.role === "reviewer" ?
     reviewForm(run.id, data => signing.replaceChildren(signature(data))) : empty("待复核员签署。"));
   const options = el("select", {"aria-label": "选择已完成的批次", onchange: event => {
-    location.hash = `evidence/${event.target.value}`;
+    location.hash = `handover/${event.target.value}`;
   }}, runs.map(item => el("option", {value: item.id, selected: item.id === run.id}, `#${item.id} ${item.case_title}`)));
   return el("div", {class: "page evidence"},
     pageHeading(config.modules[3], run.case_title, button),
     issue, options,
+    handoverPanel(run.result.handover),
     el("section", {class: "feature evidence-summary"}, el("div", {}, el("h2", {}, "批次判定"), el("p", {}, run.result.summary)),
       el("details", {}, el("summary", {}, "证据摘要"), el("code", {}, run.digest))),
     el("dl", {class: "metrics"}, Object.entries(run.result.metrics).map(([label, value]) =>

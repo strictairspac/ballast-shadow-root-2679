@@ -1,21 +1,73 @@
-# 岑砾道料·道砟配方影子页签发
+# 岑砾道料·拌料站配方增量同步与交接
 
-用影子分页提交配方，对照断电前后有效根和可复用页，再安排生产签发。
+断网时继续使用站端手头完整配方；同一工段按签核版本顺序发送只含变动行的增量。系统模拟乱序到站、缺口等待、整版原子启用、回执丢失重试、增量清理后的整版快照追上，以及迟到旧增量的版本栅栏，并在「交接页面」显示站上在用版本和等待版本。
 
-## 业务流程
+## 验收口径
 
-1. 道料交班
-2. 配方签发单
-3. 发布重演
-4. 可见配方根
+1. **断网沿用**：网络中断或消息未到站时，不替换站端当前完整配方。
+2. **签核顺序与增量**：版本号连续，增量默认只携带相对前一版有变化的配方行。
+3. **乱序等待**：更高版本先到时进入缺口缓冲；缺少前版时明确报告等待版本。
+4. **整版启用**：前版接通后按顺序追平缓冲链；完整配方映射构建完成后才替换引用，不把两版配方混在同一生效集合中。
+5. **重试幂等**：`delivery_id` 回执和版本号共同去重；站端已换版但 ACK 丢失时，重试只返回原回执，不重复换版。
+6. **整版追上**：所缺增量已清理时，用更高版本的完整快照原子追平，并清除已覆盖的缓冲缺口。
+7. **旧版栅栏**：快照或更高版本生效后，迟到的旧增量/旧快照不能回退站端版本。
+8. **交接可见**：第四栏「交接页面」展示 `在用版本`、`等待版本`、缓冲增量、换版次数、幂等拦截和逐条规则核对。
 
-不可变配方页、原子根指针切换、引用保护及孤儿页回收。
+## 内置演练
 
-岑砾道料的 8 人小组过去用打印稿追踪三条道砟筛配配方。断电后无法从旧纸面判断生效版，重试容易耗掉仅剩的页空间，留档配方页也可能被过早覆盖。上游是筛配试验员提交的粗料与细料基点，下游是生产签发主管。基点总和固定为 10000。
+主资料 `BR-K7-1124 / K7 工段 / B-01 拌料站` 的时间线：
 
-13:00 留存 BR-051–053 基准；13:10 将 BR-051 细料调至 2700 基点、BR-052 调至 3200；13:15 在影子页刷盘后、换根前模拟断电；13:20 复启保持旧根并重试；13:25 BR-053 改到 3100 时触发 5 页预算；13:30 解封基准；13:35 再试成功；13:40 导出新根配方和复用证据。
+| 顺序 | 演练事件 | 交接状态 |
+|---:|---|---|
+| 1–2 | 断网，V2 增量未到站 | 继续使用 V1 |
+| 3–5 | V3 先到并等待 V2；V2 到达后接通 V2/V3 | 最终整版 V3 |
+| 6–7 | V4 已启用但回执丢失，同一 `delivery_id` 重试 | 仍为 V4，只换版一次 |
+| 8–10 | V6 先到、缺少 V5；V5 增量已清理，改用 V6 整版快照 | 整版追平 V6 |
+| 11 | V5 旧增量迟到 | 版本栅栏拒绝，保持 V6 |
+| 12–13 | V7 已签核，V8 先到 | 在用 V6，等待 V7，缓冲 V8 |
 
-每张配方映射到独立物理页。写时复制为改动配方分配未引用页，根发布成功后，能回收未被当前根或封存根引用的旧页。演练将根指针切换视为原子动作，无 WAL 重做、持久存储刷盘或 PostgreSQL 内核修改；数据库保存输入、任务和回执。页数统计不含根元数据。
+Seed 会幂等写入这份资料并生成一份已完成的 K7 批次；打开「交接页面」即可看到 `V6 / V7`，也可在「签核增量」页用默认参数重新提交。
+
+## 演练 JSON
+
+入口仍是 `backend/src/domain/scenario.py:run(payload, parameter, db)`。新拌料站 payload 示例：
+
+```json
+{
+  "work_section": "K7 工段",
+  "station_code": "B-01 拌料站",
+  "initial_version": 1,
+  "online": true,
+  "recipes": [
+    {"recipe": "BR-051", "fine_bp": 2500, "coarse_bp": 7500}
+  ],
+  "messages": [
+    {"op": "network", "online": false},
+    {"op": "delta", "delivery_id": "D2", "version": 2, "base_version": 1,
+     "changes": [{"recipe": "BR-051", "fine_bp": 2700, "coarse_bp": 7300}],
+     "delivered": false},
+    {"op": "network", "online": true},
+    {"op": "delta", "delivery_id": "D3", "version": 3, "base_version": 2,
+     "changes": [{"recipe": "BR-052", "fine_bp": 3200, "coarse_bp": 6800}]},
+    {"op": "delta", "delivery_id": "D2", "version": 2, "base_version": 1,
+     "changes": [{"recipe": "BR-051", "fine_bp": 2700, "coarse_bp": 7300}]},
+    {"op": "retry", "delivery_id": "D4"}
+  ]
+}
+```
+
+支持的事件：
+
+- `{"op":"network","online":true|false}`，也支持 `outage`、`restore`。
+- `{"op":"delta","version":N,"base_version":N-1,"changes":[...]}`。
+- `{"op":"snapshot","version":N,"recipes":[...]}`，`recipes` 必须是该版完整配方。
+- `{"op":"retry","delivery_id":"..."}`。
+- `{"op":"purge","version":N}` 或 `{"op":"purge","versions":[...]}`。
+- `{"op":"sign","version":N,"signed_by":"..."}`。
+
+每条配方的细料、粗料均为非负整数基点，总和固定为 `10000`。结果中的 `handover` 对象包含 `active_version_label`、`waiting_version_label`、缓冲版本和规则核对，前端交接卡片直接渲染这些字段。
+
+旧的影子分页 payload（含 `keep_baseline` 或 `revise/release_baseline` 事件）仍由 `run_pager` 兼容执行。
 
 ## 启动
 
@@ -25,9 +77,9 @@ docker compose config --quiet
 docker compose up -d --build --wait
 ```
 
-打开 <http://localhost:18310>。OpenAPI 在 <http://localhost:19310/docs>，数据库映射到本机 17810。所有暴露端口只绑定回环地址。Compose 启动 frontend、backend、worker、db、redis，各自通过健康探针检查。数据库、Redis 和共享产物目录各有命名卷；任务状态及导出内容以数据库中的证据为准。
+打开 <http://localhost:18310>。OpenAPI 在 <http://localhost:19310/docs>，数据库映射到本机 17810。所有暴露端口只绑定回环地址。Compose 启动 frontend、backend、worker、db、redis，各自通过健康探针检查。任务状态及导出内容以数据库中的证据为准。
 
-首次启动时幂等载入演示数据。手动载入可运行 `docker compose exec -T backend python -m scripts.seed_demo`。常规停止可用 `docker compose down`。验收环境清理才加 `-v`，它会删除本项目的数据卷。
+首次启动时幂等载入演示数据和 K7 已完成批次。手动载入可运行 `docker compose exec -T backend python -m scripts.seed_demo`。常规停止可用 `docker compose down`；验收环境清理才加 `-v`，它会删除本项目的数据卷。
 
 ## 角色与交接
 
@@ -35,11 +87,11 @@ docker compose up -d --build --wait
 
 | 登录名 | 角色 | 可执行操作 |
 |---|---|---|
-| operator | 资料操作员 | 登记业务资料、设置「可用物理页数（1–128）」、提交、查看和下载结果 |
+| operator | 资料操作员 | 登记业务资料、设置演练参数、提交、查看和下载结果 |
 | reviewer | 业务复核员 | 查看执行证据、签署单次复核、下载交接单 |
 | viewer | 只读观察员 | 查看资料、执行结果及审计，下载证据 |
 
-选用「BR-K7-1124 / K7 段」对应的演示资料，保存一份复演资料，再以默认参数 5 提交。worker 保存结果摘要、业务明细和 SHA-256。复核员登录后在「可见配方根」签署。
+选用「BR-K7-1124 / K7 段」对应的演示资料，保存一份复演资料，再以默认参数 5 提交。worker 保存结果摘要、业务明细、交接状态和 SHA-256。复核员登录后在「交接页面」签署。
 
 ## 开发说明
 
@@ -50,14 +102,12 @@ docker compose up -d --build --wait
 | 数据库 | PostgreSQL 16 |
 | 后台执行 | Redis 通知、数据库持久任务队列和行锁、Python worker |
 
-从 `backend/src/domain/scenario.py` 修改业务入口和演示口径，运行 `docker compose up -d --build --wait` 查看变更。数据库表结构在 `backend/src/models` 和 `backend/migrations`，输入模型在 `backend/src/schemas`。业务页和请求接口在 `frontend/src/pages`、`frontend/src/api`。资料、执行、复核三个工作流实体各有独立表和 API；场景输入及结果保留在所属资料和批次中。
+核心纯状态机在 `backend/src/domain/station.py`，演练组装在 `backend/src/domain/sync_scenario.py`，业务入口和演示配置在 `backend/src/domain/scenario.py`。前端交接卡片在 `frontend/src/components/common/handover.js`，第四栏路由为 `#handover`（保留 `#evidence` 别名）。
 
-角色枚举在 `backend/src/constants/roles.py`、`frontend/src/constants/roles.js`，用于服务端访问控制、账号初始化、前端导航与签署。批次状态在 `backend/src/constants/job_state.py`、`frontend/src/constants/states.js`，用于队列、状态 API、状态标记与轮询。登记、提交、完成和签署事件写入审计表。
+后端单元测试可在 `backend/` 下运行：
 
-`COMPOSE_PROJECT_NAME` 设置栈名，`FRONTEND_PORT`、`BACKEND_PORT`、`DB_PORT` 设置端口。通过 `DB_PASSWORD`、`JWT_SECRET`、`DEMO_PASSWORD` 配置本地凭据。设置 `SEED_DEMO=false` 可关闭演示数据载入，此时数据库初始没有演示账号。数据库密码调整后，已有数据卷需在数据库内同步修改用户密码。
+```sh
+PYTHONPATH=. python3 -m unittest discover -s tests -v
+```
 
-## 验收范围
-
-写时复制针对内存页池和一个配方目录，掉电发生点可在输入选择。 当前界面用 JSON 编辑业务资料，以 JSON 下载证据。过程和截图保存在批次的 [验收记录](../../test-artifacts/gb-6109/TESTING.md)。
-
-[MIT License](LICENSE)
+`COMPOSE_PROJECT_NAME` 设置栈名，`FRONTEND_PORT`、`BACKEND_PORT`、`DB_PORT` 设置端口。通过 `DB_PASSWORD`、`JWT_SECRET`、`DEMO_PASSWORD` 配置本地凭据。设置 `SEED_DEMO=false` 可关闭演示数据载入。

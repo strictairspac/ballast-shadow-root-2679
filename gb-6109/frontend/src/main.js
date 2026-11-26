@@ -35,6 +35,7 @@ async function refresh() {
       overview: () => overview(config),
       cases: () => casesPage(config, user, route),
       runs: () => runsPage(config, route, token.signal),
+      handover: () => evidencePage(config, user, route),
       evidence: () => evidencePage(config, user, route),
     };
     const page = await pages[route.name]();

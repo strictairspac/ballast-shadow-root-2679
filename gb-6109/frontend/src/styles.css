@@ -96,6 +96,30 @@ td a[aria-current=true] { font-weight: 750; }
 .metrics div { border-top: .2rem solid var(--accent); background: var(--surface); padding: .78rem; min-width: 0; }
 .metrics dd { color: var(--accent); font: 700 1.55rem/1.25 var(--title-font); overflow-wrap: anywhere; }
 .evidence select { width: fit-content; max-width: 100%; }
+.handover-panel { display: grid; gap: 1.1rem; border-top: var(--rail-size) solid var(--accent); }
+.handover-head { display: flex; justify-content: space-between; align-items: start; gap: 1rem; flex-wrap: wrap; }
+.handover-head .overline { margin-bottom: .35rem; }
+.handover-summary { margin-top: .55rem; color: var(--muted); font-weight: 650; }
+.handover-state { font-weight: 750; padding: .42rem .7rem; border-radius: 999px; background: var(--tint); border: 1px solid var(--rule); white-space: nowrap; }
+.handover-state.state-waiting_delta { color: #9a5b00; background: #fff4d6; border-color: #e6c36a; }
+.handover-state.state-offline { color: var(--signal); background: color-mix(in srgb, var(--signal) 10%, var(--surface)); }
+.handover-state.state-up_to_date { color: var(--accent); }
+.handover-versions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .9rem; margin: 0; }
+.version-card { padding: 1.05rem; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--tint); min-width: 0; }
+.version-card.active { border-inline-start: .32rem solid var(--accent); }
+.version-card.waiting { border-inline-start: .32rem solid #c9820b; }
+.version-card dt { font-size: .9rem; font-weight: 700; color: var(--muted); }
+.version-card dd { margin: .45rem 0 .35rem; font: 800 clamp(2rem, 4vw, 3.2rem)/1 var(--title-font); letter-spacing: -.04em; overflow-wrap: anywhere; }
+.version-card.waiting dd { color: #a86400; }
+.version-card p { margin: 0; color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
+.handover-facts { margin: 0; }
+.handover-checks { border-top: 1px solid var(--rule); padding-top: .9rem; }
+.handover-checks ul { list-style: none; display: grid; gap: .65rem; margin: .7rem 0 0; padding: 0; }
+.handover-checks li { display: grid; grid-template-columns: auto 1fr; gap: .65rem; align-items: start; }
+.check-mark { display: inline-grid; place-items: center; width: 1.45rem; height: 1.45rem; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-weight: 800; }
+.check-skip .check-mark { background: var(--muted); }
+.handover-checks strong { display: block; }
+.handover-checks p { margin: .15rem 0 0; color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
 .signature { border-left: .2rem solid var(--accent); padding-left: .85rem; }
 .signature p { margin: .35rem 0; overflow-wrap: anywhere; }
 @media (max-width: 1050px) {
